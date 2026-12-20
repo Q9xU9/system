@@ -1,0 +1,83 @@
+name: Build Mod
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+
+      # Print resolved versions from gradle.properties so that if the build
+      # fails due to outdated/unavailable mappings/loader/API versions,
+      # the exact values are visible in the workflow log.
+      - name: Show build configuration (gradle.properties)
+        run: |
+          echo "===== gradle.properties ====="
+          cat gradle.properties
+          echo "============================="
+
+      - name: Validate dependency versions against Fabric meta
+        run: |
+          MC_VERSION=$(grep '^minecraft_version=' gradle.properties | cut -d'=' -f2 | tr -d '[:space:]')
+          YARN_BUILD=$(grep '^yarn_mappings=' gradle.properties | cut -d'=' -f2 | tr -d '[:space:]')
+          LOADER_VER=$(grep '^loader_version=' gradle.properties | cut -d'=' -f2 | tr -d '[:space:]')
+          API_VER=$(grep '^fabric_version=' gradle.properties | cut -d'=' -f2 | tr -d '[:space:]')
+
+          echo "--- Checking yarn mappings availability for Minecraft $MC_VERSION ---"
+          curl -sSf "https://meta.fabricmc.net/v2/versions/yarn/$MC_VERSION" -o yarn_meta.json || {
+            echo "ERROR: Minecraft version $MC_VERSION not found on Fabric meta!"
+            exit 1
+          }
+          if grep -q "$YARN_BUILD" yarn_meta.json; then
+            echo "OK: yarn mapping $YARN_BUILD found for $MC_VERSION"
+          else
+            echo "WARNING: yarn mapping '$YARN_BUILD' NOT found for $MC_VERSION."
+            echo "Available builds:"
+            head -c 2000 yarn_meta.json
+            exit 1
+          fi
+
+          echo "--- Checking Fabric Loader $LOADER_VER ---"
+          curl -sSf "https://meta.fabricmc.net/v2/versions/loader" -o loader_meta.json || exit 1
+          grep -q "$LOADER_VER" loader_meta.json && echo "OK: loader $LOADER_VER exists" || {
+            echo "ERROR: Fabric Loader version $LOADER_VER not found on meta.fabricmc.net"
+            exit 1
+          }
+
+          echo "--- Checking Fabric API $API_VER ---"
+          curl -sSf "https://maven.fabricmc.net/net/fabricmc/fabric-api/fabric-api/maven-metadata.xml" -o api_meta.xml || exit 1
+          grep -q "$API_VER" api_meta.xml && echo "OK: fabric-api $API_VER exists" || {
+            echo "ERROR: Fabric API version $API_VER not found on maven.fabricmc.net"
+            echo "Recent versions for this MC line:"
+            grep -o "<version>[^<]*$MC_VERSION[^<]*</version>" api_meta.xml | tail -5
+            exit 1
+          }
+
+      - name: Build with Gradle
+        # --stacktrace and --info-level error output ensure that resolution
+        # failures (e.g. wrong versions in gradle.properties) appear clearly in the log
+        run: ./gradlew build --stacktrace
+
+      - name: Upload JAR artifact
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: botcraft-mod-jar
+          path: build/libs/*.jar
+          if-no-files-found: error
