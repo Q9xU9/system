@@ -4,12 +4,12 @@
 // Baritone подключается ТОЛЬКО при baritone_enabled=true (этап E2-E3),
 // иначе MVP собирается без него (собственный SimpleWalkNavigator).
 //
-// Подтверждённые источники версий (проверено 2026-12-20):
+// Подтверждённые источники версий (проверено curl 2026-12-21):
 //   yarn 1.21.11+build.6      -> https://meta.fabricmc.net/v2/versions/yarn/1.21.11
-//   fabric-loader 0.20.1      -> https://maven.fabricmc.net/net/fabricmc/fabric-loader/maven-metadata.xml
-//   fabric-api 0.141.7+1.21.11-> https://maven.fabricmc.net/net/fabricmc/fabric-api/maven-metadata.xml
-//   loom: в maven.fabricmc.net/net/fabricmc/fabric-loom актуальные релизы 1.20.x;
-//         версия 1.16.3 из ТЗ может отсутствовать // VERIFY (см. ниже fallback)
+//   fabric-loader 0.20.1      -> https://meta.fabricmc.net/v2/versions/loader
+//   fabric-api 0.141.7+1.21.11-> https://maven.fabricmc.net/net/fabricmc/fabric-api/fabric-api/maven-metadata.xml
+//   fabric-loom 1.20.2        -> https://maven.fabricmc.net/net/fabricmc/fabric-loom/maven-metadata.xml (последний стабильный)
+//   Gradle 9.9.4              -> https://services.gradle.org/versions/current (требование Loom 1.20.x — Gradle 9.x)
 // ============================================================
 
 buildscript {
@@ -70,7 +70,10 @@ java {
 }
 
 jar {
-    from('LICENSE') {
-        rename { "${it}_${project.base.archivesName.get()}" }
+    // LICENSE добавляем только если файл существует в репозитории
+    if (file('LICENSE').exists()) {
+        from('LICENSE') {
+            rename { "${it}_${project.base.archivesName.get()}" }
+        }
     }
 }
