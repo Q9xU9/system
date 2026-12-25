@@ -26,6 +26,31 @@ jobs:
         with:
           gradle-version: '9.9.4'
 
+      # Если gradle-wrapper.jar отсутствует в репозитории (например, был отфильтрован
+      # .gitignore с паттерном *.jar), восстанавливаем его из официального дистрибутива.
+      # Это гарантирует, что ./gradlew всегда работает.
+      - name: Ensure gradle-wrapper.jar exists (official source)
+        run: |
+          set -e
+          WRAPPER_JAR="gradle/wrapper/gradle-wrapper.jar"
+          if [ -f "$WRAPPER_JAR" ]; then
+            echo "OK: $WRAPPER_JAR present in repo ($(stat -c%s "$WRAPPER_JAR") bytes)"
+            exit 0
+          fi
+          echo "WARN: $WRAPPER_JAR missing from repo; downloading official wrapper jar..."
+          mkdir -p gradle/wrapper
+          TMP=$(mktemp -d)
+          curl -sSfL "https://services.gradle.org/distributions/gradle-9.9.4-bin.zip" -o "$TMP/gradle.zip"
+          unzip -q "$TMP/gradle.zip" -d "$TMP/unpacked"
+          FOUND=$(find "$TMP/unpacked" -name 'gradle-wrapper.jar' -print -quit)
+          if [ -z "$FOUND" ]; then
+            echo "ERROR: gradle-wrapper.jar not found inside official distribution."
+            exit 1
+          fi
+          cp "$FOUND" "$WRAPPER_JAR"
+          echo "Restored $WRAPPER_JAR from official Gradle 9.9.4 distribution."
+        shell: bash
+
       - name: Show build configuration (gradle.properties)
         run: |
           echo "===== gradle.properties ====="
@@ -88,7 +113,8 @@ jobs:
         shell: bash
 
       - name: Build with Gradle
-        # --stacktrace гарантирует читаемый лог при падении разрешения зависимостей
+        # Собираем через системный gradle из setup-gradle (не зависим от wrapper jar в репо).
+        # --stacktrace гарантирует читаемый лог при падении разрешения зависимостей.
         run: gradle build --stacktrace --no-daemon
         shell: bash
 
