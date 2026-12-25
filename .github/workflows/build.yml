@@ -1,0 +1,140 @@
+name: Build Mod
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+
+      # Gradle берём из gradle/wrapper/gradle-wrapper.properties (distributionUrl),
+      # без ./gradlew и без gradle-wrapper.jar — сборка идёт системным gradle.
+      - name: Resolve Gradle version from gradle-wrapper.properties
+        id: gradlever
+        run: |
+          if [ -f gradle/wrapper/gradle-wrapper.properties ]; then
+            VER=$(grep '^distributionUrl=' gradle/wrapper/gradle-wrapper.properties \
+                  | sed -E 's|.*gradle-([0-9][0-9.]*)-[a-z]*\.zip.*|\1|')
+            if [ -n "$VER" ]; then
+              echo "Found Gradle version $VER in gradle-wrapper.properties"
+              echo "version=$VER" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+          echo "WARN: gradle-wrapper.properties missing/unparsable; falling back to 8.12"
+          echo "version=8.12" >> "$GITHUB_OUTPUT"
+        shell: bash
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: ${{ steps.gradlever.outputs.version }}
+
+      - name: Show build configuration (gradle.properties)
+        run: |
+          echo "===== gradle.properties ====="
+          cat gradle.properties
+          echo "============================="
+        shell: bash
+
+      - name: Validate dependency versions against Fabric meta / maven
+        run: |
+          set -e
+          MC_VERSION=$(grep '^minecraft_version=' gradle.properties | cut -d'=' -f2 | tr -d '[:space:]')
+          YARN_BUILD=$(grep '^yarn_mappings=' gradle.properties | cut -d'=' -f2 | tr -d '[:space:]')
+          LOADER_VER=$(grep '^loader_version=' gradle.properties | cut -d'=' -f2 | tr -d '[:space:]')
+          API_VER=$(grep '^fabric_version=' gradle.properties | cut -d'=' -f2 | tr -d '[:space:]')
+          LOOM_VER=$(grep '^loom_version=' gradle.properties | cut -d'=' -f2 | tr -d '[:space:]')
+
+          echo "--- Checking yarn mappings '$YARN_BUILD' for Minecraft $MC_VERSION ---"
+          curl -sSf "https://meta.fabricmc.net/v2/versions/yarn/$MC_VERSION" -o yarn_meta.json || {
+            echo "ERROR: Minecraft version $MC_VERSION not found on https://meta.fabricmc.net/v2/versions/yarn !"
+            exit 1
+          }
+          if grep -q "$YARN_BUILD" yarn_meta.json; then
+            echo "OK: yarn mapping $YARN_BUILD found for $MC_VERSION"
+          else
+            echo "ERROR: yarn mapping '$YARN_BUILD' NOT found for $MC_VERSION."
+            echo "Available builds:"
+            grep -o '"version": *"[^"]*"' yarn_meta.json | head -10
+            exit 1
+          fi
+
+          echo "--- Checking Fabric Loader $LOADER_VER ---"
+          curl -sSf "https://meta.fabricmc.net/v2/versions/loader" -o loader_meta.json
+          grep -q "\"version\": \"$LOADER_VER\"" loader_meta.json && echo "OK: loader $LOADER_VER exists" || {
+            echo "ERROR: Fabric Loader $LOADER_VER not found on meta.fabricmc.net. Latest entries:"
+            grep -o '"version": *"[^"]*"' loader_meta.json | head -5
+            exit 1
+          }
+
+          echo "--- Checking Fabric API $API_VER ---"
+          curl -sSf "https://maven.fabricmc.net/net/fabricmc/fabric-api/fabric-api/maven-metadata.xml" -o api_meta.xml
+          grep -q "<version>$API_VER</version>" api_meta.xml && echo "OK: fabric-api $API_VER exists" || {
+            echo "ERROR: Fabric API $API_VER not found on maven.fabricmc.net. Versions for this MC line:"
+            grep -o "<version>[^<]*$MC_VERSION[^<]*</version>" api_meta.xml | tail -5
+            exit 1
+          }
+
+          echo "--- Checking Fabric Loom $LOOM_VER ---"
+          curl -sSf "https://maven.fabricmc.net/net/fabricmc/fabric-loom/maven-metadata.xml" -o loom_meta.xml
+          grep -q "<version>$LOOM_VER</version>" loom_meta.xml && echo "OK: fabric-loom $LOOM_VER exists" || {
+            echo "ERROR: Fabric Loom $LOOM_VER not found on maven.fabricmc.net. Latest versions:"
+            grep -o "<version>[^<]*</version>" loom_meta.xml | tail -5
+            exit 1
+          }
+        shell: bash
+
+      - name: Print toolchain versions
+        run: |
+          java -version
+          gradle --version
+        shell: bash
+
+      - name: Build with Gradle
+        # Системный gradle из setup-gradle: не требует gradle-wrapper.jar и ./gradlew.
+        # --stacktrace гарантирует читаемый лог при падении разрешения зависимостей.
+        run: gradle build --stacktrace --no-daemon
+        shell: bash
+
+      - name: Verify JAR was produced
+        run: |
+          shopt -s nullglob
+          JARS=(build/libs/*.jar)
+          NON_SOURCE=()
+          for j in "${JARS[@]}"; do
+            case "$j" in
+              *-sources.jar) ;;
+              *) NON_SOURCE+=("$j") ;;
+            esac
+          done
+          if [ ${#NON_SOURCE[@]} -eq 0 ]; then
+            echo "ERROR: build finished but no main JAR found in build/libs/"
+            ls -la build/libs/ 2>/dev/null || echo "build/libs does not exist"
+            exit 1
+          fi
+          echo "OK: produced JARs:"
+          printf '%s\n' "${NON_SOURCE[@]}"
+        shell: bash
+
+      - name: Upload JAR artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: botcraft-mod-jar
+          path: |
+            build/libs/*.jar
+            !build/libs/*-sources.jar
+          if-no-files-found: error

@@ -1,0 +1,110 @@
+From 4b63922ebf36ec68b77382fcf1859a60605f0ed0 Mon Sep 17 00:00:00 2001
+From: "qwen.ai[bot]" <qwenlm-intl@service.alibaba.com>
+Date: Fri, 25 Dec 2026 15:53:25 +0000
+Subject: [PATCH] CI: build without gradle-wrapper.jar; use system gradle from
+ setup-gradle (version parsed from gradle-wrapper.properties)
+
+---
+ .github/workflows/build.yml | 69 +++++++++++--------------------------
+ 1 file changed, 20 insertions(+), 49 deletions(-)
+
+diff --git a/.github/workflows/build.yml b/.github/workflows/build.yml
+index d1a50af..4ab6e0a 100644
+--- a/.github/workflows/build.yml
++++ b/.github/workflows/build.yml
+@@ -20,43 +20,29 @@ jobs:
+           java-version: '21'
+           distribution: 'temurin'
+ 
+-      # Gradle 9.9.x через официальный setup-gradle (не полагаемся на gradle-wrapper.jar из репо).
+-      - name: Set up Gradle 9.x
+-        uses: gradle/actions/setup-gradle@v4
+-        with:
+-          gradle-version: '9.9.4'
+-
+-      # gradle-wrapper.jar может отсутствовать в клоне (его не коммитили / съел .gitignore
+-      # с паттерном *.jar). Восстанавливаем его из ОФИЦИАЛЬНОго тега gradle/gradle —
+-      # тот же jar, что и в дистрибутиве. Если восстановление не удалось, следующий шаг
+-      # сам переключится на системный gradle из setup-gradle.
+-      - name: Ensure gradle-wrapper.jar exists (official Gradle tag)
++      # Gradle берём из gradle/wrapper/gradle-wrapper.properties (distributionUrl),
++      # без ./gradlew и без gradle-wrapper.jar — сборка идёт системным gradle.
++      - name: Resolve Gradle version from gradle-wrapper.properties
++        id: gradlever
+         run: |
+-          set -e
+-          WRAPPER_JAR="gradle/wrapper/gradle-wrapper.jar"
+-          if [ -f "$WRAPPER_JAR" ] && [ "$(stat -c%s "$WRAPPER_JAR")" -gt 1000 ]; then
+-            echo "OK: $WRAPPER_JAR present in repo ($(stat -c%s "$WRAPPER_JAR") bytes)"
+-            echo "USE_WRAPPER=true" >> "$GITHUB_ENV"
+-            exit 0
+-          fi
+-          echo "WARN: $WRAPPER_JAR missing/corrupt; restoring from official gradle/gradle v9.9.4 tag..."
+-          mkdir -p gradle/wrapper
+-          if curl -sSfL --retry 3 \
+-             "https://raw.githubusercontent.com/gradle/gradle/v9.9.4/gradle/wrapper/gradle-wrapper.jar" \
+-             -o "$WRAPPER_JAR.tmp"; then
+-            mv "$WRAPPER_JAR.tmp" "$WRAPPER_JAR"
+-            SIZE=$(stat -c%s "$WRAPPER_JAR")
+-            if [ "$SIZE" -gt 1000 ]; then
+-              echo "Restored $WRAPPER_JAR ($SIZE bytes) from official Gradle 9.9.4 sources."
+-              echo "USE_WRAPPER=true" >> "$GITHUB_ENV"
++          if [ -f gradle/wrapper/gradle-wrapper.properties ]; then
++            VER=$(grep '^distributionUrl=' gradle/wrapper/gradle-wrapper.properties \
++                  | sed -E 's|.*gradle-([0-9][0-9.]*)-[a-z]*\.zip.*|\1|')
++            if [ -n "$VER" ]; then
++              echo "Found Gradle version $VER in gradle-wrapper.properties"
++              echo "version=$VER" >> "$GITHUB_OUTPUT"
+               exit 0
+             fi
+           fi
+-          rm -f "$WRAPPER_JAR.tmp"
+-          echo "WARN: could not restore wrapper jar; falling back to system gradle from setup-gradle."
+-          echo "USE_WRAPPER=false" >> "$GITHUB_ENV"
++          echo "WARN: gradle-wrapper.properties missing/unparsable; falling back to 8.12"
++          echo "version=8.12" >> "$GITHUB_OUTPUT"
+         shell: bash
+ 
++      - name: Set up Gradle
++        uses: gradle/actions/setup-gradle@v4
++        with:
++          gradle-version: ${{ steps.gradlever.outputs.version }}
++
+       - name: Show build configuration (gradle.properties)
+         run: |
+           echo "===== gradle.properties ====="
+@@ -115,28 +101,13 @@ jobs:
+       - name: Print toolchain versions
+         run: |
+           java -version
+-          gradle --version || echo "INFO: system gradle not on PATH yet; setup-gradle provides it, and wrapper path will be used."
+-        shell: bash
+-
+-      - name: Grant execute permission for gradlew
+-        if: env.USE_WRAPPER == 'true' && hashFiles('gradlew') != ''
+-        run: chmod +x gradlew
++          gradle --version
+         shell: bash
+ 
+       - name: Build with Gradle
+-        # Приоритет: ./gradlew (если wrapper jar на месте), иначе системный gradle из setup-gradle.
++        # Системный gradle из setup-gradle: не требует gradle-wrapper.jar и ./gradlew.
+         # --stacktrace гарантирует читаемый лог при падении разрешения зависимостей.
+-        run: |
+-          set -e
+-          if [ "$USE_WRAPPER" = "true" ] && [ -f gradlew ]; then
+-            chmod +x gradlew || true
+-            echo "Building via ./gradlew"
+-            ./gradlew build --stacktrace --no-daemon
+-          else
+-            echo "Building via system gradle (setup-gradle)"
+-            gradle --version
+-            gradle build --stacktrace --no-daemon
+-          fi
++        run: gradle build --stacktrace --no-daemon
+         shell: bash
+ 
+       - name: Verify JAR was produced
+-- 
+2.39.5
+

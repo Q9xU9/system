@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "id": "botcraft",
+  "version": "${version}",
+  "name": "BotCraft",
+  "description": "Client-side bot mod: worker/controller modes, humanized execution, chat-command MVP transport.",
+  "authors": [
+    "BotCraft Team"
+  ],
+  "contact": {},
+  "license": "MIT",
+  "environment": "client",
+  "entrypoints": {
+    "client": [
+      "com.botcraft.BotCraftClient"
+    ]
+  },
+  "depends": {
+    "fabricloader": ">=0.20.1",
+    "minecraft": "~1.21.11",
+    "java": ">=21",
+    "fabric-api": "*"
+  }
+}

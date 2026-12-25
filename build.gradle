@@ -1,0 +1,79 @@
+// ============================================================
+// BotCraft — сборочный скрипт (Fabric Loom, Groovy DSL)
+// Все версии — из gradle.properties.
+// Baritone подключается ТОЛЬКО при baritone_enabled=true (этап E2-E3),
+// иначе MVP собирается без него (собственный SimpleWalkNavigator).
+//
+// Подтверждённые источники версий (проверено curl 2026-12-21):
+//   yarn 1.21.11+build.6      -> https://meta.fabricmc.net/v2/versions/yarn/1.21.11
+//   fabric-loader 0.20.1      -> https://meta.fabricmc.net/v2/versions/loader
+//   fabric-api 0.141.7+1.21.11-> https://maven.fabricmc.net/net/fabricmc/fabric-api/fabric-api/maven-metadata.xml
+//   fabric-loom 1.20.2        -> https://maven.fabricmc.net/net/fabricmc/fabric-loom/maven-metadata.xml (последний стабильный)
+//   Gradle 9.9.4              -> https://services.gradle.org/versions/current (требование Loom 1.20.x — Gradle 9.x)
+// ============================================================
+
+buildscript {
+    repositories {
+        maven { url = 'https://maven.fabricmc.net/' }
+        mavenCentral()
+    }
+    dependencies {
+        classpath "net.fabricmc:fabric-loom:${loom_version}"
+    }
+}
+
+apply plugin: 'fabric-loom'
+
+version = project.mod_version
+group = project.maven_group
+
+base {
+    archivesName = project.archives_base_name
+}
+
+repositories {
+    mavenCentral()
+    maven { url = 'https://maven.fabricmc.net/' }
+    if (project.baritone_enabled.toBoolean()) {
+        // VERIFY: координаты self-build Baritone под 1.21.11 (официального релиза нет)
+        maven { url = 'https://jitpack.io' }
+    }
+}
+
+dependencies {
+    minecraft "com.mojang:minecraft:${project.minecraft_version}"
+    mappings "net.fabricmc:yarn:${project.yarn_mappings}:v2"
+    modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
+    modImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_version}"
+
+    if (project.baritone_enabled.toBoolean()) {
+        // VERIFY: раскомментировать после сборки Baritone под 1.21.11
+        // modImplementation "com.github.cabaletta:baritone:<branch>"
+    }
+}
+
+processResources {
+    inputs.property 'version', project.version
+    filesMatching('fabric.mod.json') {
+        expand 'version': project.version
+    }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    it.options.release = Integer.parseInt(project.java_version)
+}
+
+java {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+    withSourcesJar()
+}
+
+jar {
+    // LICENSE добавляем только если файл существует в репозитории
+    if (file('LICENSE').exists()) {
+        from('LICENSE') {
+            rename { "${it}_${project.base.archivesName.get()}" }
+        }
+    }
+}

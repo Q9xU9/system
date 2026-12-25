@@ -1,0 +1,15 @@
+// ============================================================
+// BotCraft — Gradle settings (Groovy DSL)
+// pluginManagement подключает Fabric Loom из репозитория FabricMC.
+// Версии — в gradle.properties.
+// ============================================================
+
+pluginManagement {
+    repositories {
+        maven { name = 'Fabric'; url = 'https://maven.fabricmc.net/' }
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+
+rootProject.name = 'botcraft'
